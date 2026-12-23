@@ -1,0 +1,26 @@
+{
+  "name": "handoff-sdk",
+  "version": "0.1.0",
+  "description": "Proof of concept: a support agent SDK that answers, checks, asks or hands over, and gets recurring causes fixed.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsx --test test/*.test.ts",
+    "test:sample": "tsx --test sample-app/test/*.test.ts",
+    "demo": "tsx demo/replay.ts",
+    "eval": "tsx evals/run.ts",
+    "fix": "tsx agents/fixer.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}
