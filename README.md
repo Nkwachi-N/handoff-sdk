@@ -10,6 +10,7 @@ It is modelled on a crypto exchange. Every customer, transaction and help articl
 
 ## Documentation
 
+- [Explainer video](docs/handoff-explainer.mp4): Handoff in 54 seconds. GitHub shows a "View raw" link that downloads it.
 - [Integration guide](docs/INTEGRATION.md): how to connect your own help centre, customer data, support desk, issue tracker and model.
 - [System design](docs/SYSTEM_DESIGN.md): what it does and why, with trade-offs, limitations and future improvements.
 
