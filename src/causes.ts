@@ -12,6 +12,8 @@ export interface CauseDef {
   steps?: readonly string[];
   /** Plain-language meaning of evidence values, used in tickets. Key is "field=value". */
   signalNotes?: Record<string, string>;
+  /** Pause the customer's withdrawals before handing over. Reversible, and only a person can lift it. */
+  pauseWithdrawals?: boolean;
   /** Whether a coding agent may attempt a fix. In production, anything touching money would be false. */
   agentFixable?: boolean;
 }
@@ -57,12 +59,29 @@ export const CAUSES = {
     expected: "The deposit screen makes the supported network clear before the customer sends.",
     actual: "Customers send deposits on an unsupported network or to another address.",
   },
-  "account.unauthorised_transaction": {
-    label: "Customer reports activity they did not authorise",
+  "account.takeover_suspected": {
+    label: "Signs that someone else is in the customer's account",
     type: "operations",
     urgency: "urgent",
+    pauseWithdrawals: true,
   },
-  "account.access": { label: "Customer cannot access their account", type: "operations", urgency: "high" },
+  "fraud.scam_report": {
+    label: "Customer reports being scammed or contacted by an impostor",
+    type: "operations",
+    urgency: "urgent",
+    pauseWithdrawals: true,
+  },
+  "account.reset_help": { label: "Customer pointed to the self-serve reset process", type: "none" },
+  "account.access": { label: "Customer cannot get back into their account through the reset process", type: "operations", urgency: "high" },
+  "records.mismatch": {
+    label: "What the customer reports does not match the records",
+    type: "bug",
+    urgency: "high",
+    expected: "The account shows what the customer actually sent or did.",
+    actual: "After checking, the customer's account of a transaction and the records still disagree.",
+    steps: ["Compare the customer's evidence with the ledger entries in the linked support cases."],
+    agentFixable: false,
+  },
   "payment.double_debit": {
     label: "Customer reports being debited twice",
     type: "bug",
@@ -77,9 +96,28 @@ export const CAUSES = {
   other: { label: "Does not fit a known cause", type: "none" },
 } as const satisfies Record<string, CauseDef>;
 
-export type CauseCode = keyof typeof CAUSES;
+export type BuiltInCause = keyof typeof CAUSES;
+/** A built-in cause, or one a team added in its rules. */
+export type CauseCode = BuiltInCause | (string & {});
 
-export const causeDef = (code: CauseCode): CauseDef => CAUSES[code];
-export const isCause = (code: unknown): code is CauseCode =>
-  typeof code === "string" && Object.hasOwn(CAUSES, code);
-export const causeCodes = Object.keys(CAUSES) as CauseCode[];
+export interface CauseRegistry {
+  codes: string[];
+  /** The definition for a code. An unknown code is treated as "other". */
+  get(code: string): CauseDef;
+  has(code: unknown): code is string;
+}
+
+/** The built-in causes plus a team's own. A custom entry with a built-in code replaces it. */
+export function causeRegistry(custom: Record<string, CauseDef> = {}): CauseRegistry {
+  const all: Record<string, CauseDef> = { ...CAUSES, ...custom };
+  return {
+    codes: Object.keys(all),
+    get: (code) => all[code] ?? all.other,
+    has: (code): code is string => typeof code === "string" && Object.hasOwn(all, code),
+  };
+}
+
+export const defaultCauses = causeRegistry();
+export const causeDef = (code: CauseCode): CauseDef => defaultCauses.get(code);
+export const isCause = (code: unknown): code is CauseCode => defaultCauses.has(code);
+export const causeCodes = defaultCauses.codes as CauseCode[];

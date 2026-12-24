@@ -2,7 +2,7 @@ import { accounts, chainTxs, matchDeposits, REQUIRED_CONFIRMATIONS, type Account
 import { ticketText } from "../detector.ts";
 import type { Store } from "../store.ts";
 import type {
-  Article, BlockchainConnector, Connectors, CustomerDataConnector, HandoverConnector, IssueTracker, KnowledgeConnector, TxDestination,
+  AccountSafetyConnector, Article, BlockchainConnector, Connectors, CustomerDataConnector, HandoverConnector, IssueTracker, KnowledgeConnector, TxDestination,
 } from "../types.ts";
 
 /**
@@ -18,6 +18,8 @@ export const demoArticles: Article[] = [
   { id: "naira-fees", title: "Naira withdrawal fees", url: "https://help.example.com/naira-fees", body: "Naira withdrawals to a bank account cost a flat fee of 100 naira per withdrawal." },
   { id: "find-hash", title: "How to find your transaction hash", url: "https://help.example.com/find-hash", body: "The transaction hash, also called a transaction ID or TXID, is shown in the wallet or exchange you sent from. Open the withdrawal in its history and copy the long code that starts with 0x for Ethereum." },
   { id: "enable-2fa", title: "Turn on two-factor authentication", url: "https://help.example.com/enable-2fa", body: "Go to Settings, then Security, then Two-factor authentication. Scan the code with an authenticator app and enter the 6-digit code it shows to finish." },
+  { id: "reset-2fa", title: "Lost your phone or can't get your 2FA codes", url: "https://help.example.com/reset-2fa", body: "If you have lost your phone or can't get your codes, you can reset two-factor authentication yourself. On the sign-in screen, choose \"Can't get your code?\" and follow the steps to upload a photo ID and take a selfie. Once they are checked, 2FA is turned off so you can set it up on your new phone, usually within 24 hours. For your safety, 2FA is never reset from a chat message." },
+  { id: "reset-password", title: "Forgot your password", url: "https://help.example.com/reset-password", body: "On the sign-in screen, choose \"Forgot password\" and enter your email address. You get an email with a link to choose a new one. The link works for 30 minutes." },
   { id: "level-3", title: "Moving to level 3", url: "https://help.example.com/level-3", body: "Level 3 needs a government-issued photo ID and a proof of address dated within the last 3 months, such as a utility bill or bank statement." },
   { id: "minimum-deposit", title: "Minimum crypto deposit", url: "https://help.example.com/minimum-deposit", body: "The minimum crypto deposit is 5 USDT or its equivalent. Smaller deposits are not credited." },
   { id: "naira-withdrawal-time", title: "How long naira withdrawals take", url: "https://help.example.com/naira-withdrawal-time", body: "Naira withdrawals usually reach your bank account within 15 minutes. Some banks can take up to 24 hours." },
@@ -99,6 +101,16 @@ export function demoHandover(store: Store, now: () => Date = () => new Date()): 
   };
 }
 
+/** A demo withdrawal pause kept in the store. A real connector would place a withdrawal hold in the core system. */
+export function demoAccountSafety(store: Store, now: () => Date = () => new Date()): AccountSafetyConnector {
+  return {
+    async pauseWithdrawals(session, reason) {
+      store.pauseWithdrawals(session.customerId, reason, now().toISOString());
+      return { paused: true };
+    },
+  };
+}
+
 /** A local issue tracker kept in the store, used when Jira is not configured. */
 export function localTracker(store: Store): IssueTracker {
   return {
@@ -133,5 +145,6 @@ export function demoConnectors(store: Store, world: DemoWorld = demoWorld, now?:
     customerData: demoCustomerData(world),
     blockchain: demoBlockchain(world),
     handover: demoHandover(store, now),
+    accountSafety: demoAccountSafety(store, now),
   };
 }

@@ -11,7 +11,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { accounts, customerId, hash } from "../sample-app/src/index.ts";
 import {
-  claudeModel, createIssueDetector, createSupportAgent, demoConnectors, jiraFromEnv, localTracker, scriptedModel, Store,
+  claudeModel, createIssueDetector, createSupportAgent, defineRules, demoConnectors, jiraFromEnv, loadRulesFile, localTracker, scriptedModel, Store,
 } from "../src/index.ts";
 
 try {
@@ -28,8 +28,10 @@ rmSync(".handoff/demo.db", { force: true });
 const store = new Store(".handoff/demo.db");
 const jira = jiraFromEnv();
 const tracker = jira ?? localTracker(store);
-const agent = createSupportAgent({ model, connectors: demoConnectors(store), store, issues: tracker });
-const detector = createIssueDetector({ store, issues: tracker, namesToRedact: () => accounts.map((a) => a.name) });
+const rulesArg = process.argv.indexOf("--rules");
+const rules = rulesArg > -1 ? loadRulesFile(process.argv[rulesArg + 1]) : defineRules();
+const agent = createSupportAgent({ model, connectors: demoConnectors(store), store, issues: tracker, rules });
+const detector = createIssueDetector({ store, issues: tracker, rules, namesToRedact: () => accounts.map((a) => a.name) });
 
 const line = (s = "") => console.log(s);
 const name = (n: number) => accounts[n - 1].name.split(" ")[0];
@@ -57,6 +59,8 @@ async function missingDeposit(n: number) {
 line("--- Track 1: conversations (each is independent) ---");
 await say(10, "What are the deposit and withdrawal limits for level 2?");
 await say(1, "Why is my deposit still pending?");
+await say(8, "I lost my phone and can't get my 2FA codes.");
+await say(9, "I got a login alert from a phone that isn't mine, and now there's a withdrawal I didn't make.");
 await Promise.all([missingDeposit(2), missingDeposit(3)]);
 await missingDeposit(4);
 await Promise.all([missingDeposit(5), missingDeposit(6)]);
@@ -95,6 +99,7 @@ const count = (s: string) => steps.filter((x) => x.step === s).length;
 line("\n--- Summary ---");
 line(`Replies: ${steps.length} (answer ${count("answer")}, check ${count("check")}, ask ${count("ask")}, handover ${count("handover")})`);
 line(`Cases waiting for a person: ${store.listCases().length}`);
+line(`Accounts with withdrawals paused: ${store.listPauses().length}`);
 if (ticket) {
   line(`Ticket: ${ticket.id}${ticket.url ? ` ${ticket.url}` : ""}`);
   line(`\nTrack 3, the fix: npm run fix -- --ticket ${ticket.id}`);

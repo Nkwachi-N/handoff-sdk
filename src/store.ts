@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS evidence (n INTEGER PRIMARY KEY AUTOINCREMENT, conver
 CREATE TABLE IF NOT EXISTS steps (n INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT, customer_id TEXT, step TEXT, cause TEXT, reason TEXT, signals TEXT, case_ref TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS cases (n INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT UNIQUE, body TEXT, later TEXT NOT NULL DEFAULT '[]', at TEXT);
 CREATE TABLE IF NOT EXISTS issues (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE, cause TEXT, status TEXT, draft TEXT, comments TEXT NOT NULL DEFAULT '[]', case_refs TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS pauses (customer_id TEXT PRIMARY KEY, reason TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS flags (cause TEXT PRIMARY KEY, type TEXT, customers INTEGER, ticket_id TEXT, at TEXT);
 `;
 
@@ -137,6 +138,16 @@ export class Store {
       at: r.at,
       laterMessages: JSON.parse(r.later),
     }));
+  }
+
+  // ---- demo withdrawal pauses. There is no method to lift one: in a real system only a person can. ----
+
+  pauseWithdrawals(customerId: string, reason: string, at: string): void {
+    this.db.prepare("INSERT INTO pauses (customer_id, reason, at) VALUES (?, ?, ?) ON CONFLICT(customer_id) DO NOTHING").run(customerId, reason, at);
+  }
+
+  listPauses(): { customerId: string; reason: string; at: string }[] {
+    return this.db.prepare("SELECT customer_id AS customerId, reason, at FROM pauses ORDER BY at").all() as any[];
   }
 
   // ---- local issue tracker ----

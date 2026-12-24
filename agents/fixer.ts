@@ -14,7 +14,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { causeDef, isCause, jiraFromEnv, localTracker, Store } from "../src/index.ts";
+import { defineRules, jiraFromEnv, loadRulesFile, localTracker, Store } from "../src/index.ts";
 
 try {
   process.loadEnvFile();
@@ -26,6 +26,7 @@ const { values: args } = parseArgs({
   options: {
     ticket: { type: "string" },
     db: { type: "string", default: ".handoff/demo.db" },
+    rules: { type: "string" },
     "agent-cmd": { type: "string" },
     "open-pr": { type: "boolean", default: false },
   },
@@ -75,7 +76,9 @@ if (ticket.status !== "approved_for_agent") {
   console.error(`Ticket ${ticket.id} is "${ticket.status}". A person must move it to "approved_for_agent" first.`);
   process.exit(1);
 }
-if (!isCause(ticket.cause) || !causeDef(ticket.cause).agentFixable) {
+const rulesPath = args.rules ?? (existsSync("handoff.rules.json") ? "handoff.rules.json" : undefined);
+const causes = (rulesPath ? loadRulesFile(rulesPath) : defineRules()).causes;
+if (!causes.has(ticket.cause) || !causes.get(ticket.cause).agentFixable) {
   await tracker.comment(ticket.id, "Coding agent did not start: this kind of issue is reserved for an engineer.");
   console.error(`Cause "${ticket.cause}" is not open to the coding agent.`);
   process.exit(1);

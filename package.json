@@ -13,7 +13,8 @@
     "test:sample": "tsx --test sample-app/test/*.test.ts",
     "demo": "tsx demo/replay.ts",
     "eval": "tsx evals/run.ts",
-    "fix": "tsx agents/fixer.ts"
+    "fix": "tsx agents/fixer.ts",
+    "rules": "tsx scripts/rules.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0"

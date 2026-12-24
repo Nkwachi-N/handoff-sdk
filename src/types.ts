@@ -71,6 +71,8 @@ export interface HandoverCase {
   reason: string;
   summary: string;
   checksDone: Evidence[];
+  /** Actions the agent took before handing over, e.g. "withdrawals_paused". */
+  actionsTaken: string[];
   transcript: ChatMessage[];
 }
 
@@ -131,11 +133,21 @@ export interface IssueTracker {
   linkCase(id: string, caseRef: string): Promise<void>;
 }
 
+/**
+ * The one action the agent may take. It is temporary and can be undone, so it is safe to do before a person looks.
+ * There is deliberately no method to lift the pause: only a person does that, after checking identity.
+ */
+export interface AccountSafetyConnector {
+  pauseWithdrawals(session: Session, reason: string): Promise<{ paused: boolean }>;
+}
+
 export interface Connectors {
   knowledge: KnowledgeConnector;
   customerData: CustomerDataConnector;
   blockchain: BlockchainConnector;
   handover: HandoverConnector;
+  /** Optional. Without it, takeover cases are handed over without a pause. */
+  accountSafety?: AccountSafetyConnector;
 }
 
 export interface TraceEntry {
@@ -151,5 +163,7 @@ export interface AgentResult {
   reason: string;
   caseRef?: string;
   knownIssue?: string;
+  /** Actions taken on the account in this turn. Empty for almost every reply. */
+  actions: string[];
   trace: TraceEntry[];
 }

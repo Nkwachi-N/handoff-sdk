@@ -75,7 +75,7 @@ flowchart TB
   subgraph help["Help the customer"]
     customer["Customer<br/>Signed in to the app, asks for help in chat"]
     agent["Support agent<br/>Answers, checks, asks or hands over<br/>Safety rules run first"]
-    connectors["Read-only connectors<br/>Help articles, account and transactions, blockchain lookup"]
+    connectors["Connectors<br/>Help articles, account and transactions, blockchain lookup, withdrawal pause"]
     person["Support person<br/>Resolves risky cases, updates the customer"]:::people
     log["Case log<br/>Cause, checks and outcome of every conversation"]
     customer <--> agent
@@ -123,7 +123,7 @@ The lookups are done through connectors. A connector is a lookup tool the agent 
 
 **What happens on each message**
 
-1. Safety rules look for fraud, account access problems and requests for a person. A match goes straight to handover.
+1. Safety rules look for signs of an account takeover, scam reports, restricted accounts, failed resets and requests for a person. A match goes straight to handover, and takeover signs and scam reports pause withdrawals first.
 2. The model identifies the problem and proposes a next step.
 3. The SDK checks that the step is allowed, then runs any connector.
 4. The model drafts a reply from the results.
@@ -148,6 +148,12 @@ The lookups are done through connectors. A connector is a lookup tool the agent 
 | Lookup unavailable | Says it cannot check right now and hands over |
 
 **After a handover.** The customer gets a case reference and is told a person will take over. If they write again, the agent sees the open case and adds the message to it instead of starting over. The agent cannot send messages later, so it never promises a follow-up.
+
+**Rules a team can change.** The built-in rules are a starting point. A team sets its own contact reasons, handover rules, guidance for the model, reply checks, limits and wording in one JSON file, which is checked before it loads. The agent can still never lift a pause or move money, the built-in reply checks always run, and the takeover and scam rules are checked before any rule a team adds.
+
+**The one action the agent takes.** When a customer reports signs that someone else is in their account, such as a withdrawal, login, code or change they did not make, or says they were scammed, the agent pauses withdrawals before it hands over. It does not assume the account is fine. A pause can be undone, and only a person can lift it, after checking identity.
+
+**Locked out.** A lost phone or forgotten password is pointed to the reset process in the help centre, which checks identity. The agent never resets security itself. It hands over if the reset failed, the account is restricted, or no article covers it.
 
 ## From recurring issue to fix
 
@@ -184,6 +190,7 @@ A company replaces a connector to use its own tool; the agent logic stays the sa
 | Customer data | Made-up accounts and transactions | Internal APIs |
 | Blockchain lookup | Made-up results | Its blockchain provider |
 | Handover | Demo inbox | Its support desk |
+| Account safety | Pause recorded locally | Its withdrawal hold |
 | Issue tracker | Jira test board | Jira or its own tracker |
 | Coding agent | Claude Code on a sample repo | Its own repo and agent |
 | Model | Claude | Its approved model |
@@ -226,7 +233,8 @@ The SDK enforces the limits in code, so a persuasive message cannot talk the mod
 | --- | --- |
 | Customer tries to see another account | Every lookup is tied to the signed-in session |
 | Agent invents a status or promises a refund | Replies are checked against connector results before sending |
-| Agent moves money | Customer connectors are read-only |
+| Agent moves money | Connectors are read-only, apart from a withdrawal pause the agent cannot lift |
+| A false alarm pauses a customer's withdrawals | Only clear takeover signs and scam reports trigger it, and a person lifts it after checking identity |
 | Personal details reach Jira | Names, emails and wallet addresses are removed first |
 | A chat message carries instructions for the coding agent | Tickets use structured fields, not raw chat, and a person approves them |
 | Coding agent makes an unsafe change | Limited repo access, no production secrets, no merge rights |
@@ -264,6 +272,7 @@ The proof of concept builds the decision logic for real and simulates everything
 | Jira ticket creation | Built | Against a test board |
 | Coding agent fix | Built | On a sample repo with a planted bug |
 | Test set and published scores | Built | 40 made-up conversations |
+| Withdrawal pause and reset-process answers | Built | The pause is recorded locally in the demo |
 | Customer data and blockchain lookup | Simulated | Made-up accounts and results |
 | Handover to a person | Simulated | Demo inbox, no real support desk |
 | Sign-in and sessions | Simulated | Demo picks a made-up customer |
@@ -277,9 +286,10 @@ Each choice favours safety and a design that is easy to explain over the share o
 
 | Decision | Benefit | Cost |
 | --- | --- | --- |
-| Fixed safety rules run before the model | Predictable and easy to audit | Some harmless messages are handed over; unusual wording can slip past the rules, though the model can still hand over |
+| Fixed safety rules run before the model, and a team can add its own | Predictable and easy to audit | Some harmless messages are handed over; unusual wording can slip past the rules, though the model can still hand over |
 | Hand over when unsure | No guessing about money | Fewer contacts resolved without a person |
-| Read-only connectors | The agent cannot move money or change accounts | It can diagnose a missing deposit but cannot credit it |
+| Connectors are read-only, apart from a withdrawal pause | The agent cannot move money or change accounts | It can diagnose a missing deposit but cannot credit it |
+| The agent pauses withdrawals on takeover signs and scam reports | A thief is stopped in seconds, not when a person picks up the case | A false alarm blocks withdrawals until a person lifts the pause |
 | A second model call checks each reply | Fewer unsupported claims | Slower and more expensive replies |
 | Fixed list of cause codes | Counts are simple and comparable | New kinds of problem land in `other` until a person adds a code |
 | Flagging by simple counts | Anyone can see why an issue was flagged | No comparison with normal volume, so limits need tuning per cause |

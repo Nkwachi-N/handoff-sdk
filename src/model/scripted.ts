@@ -45,6 +45,15 @@ export function scriptedModel(): Model {
         return decide({ step: "answer", cause: "info.general", reply: articles[0].body, source_article_id: articles[0].id });
       }
 
+      if (/lost (my )?(phone|device)|2fa|two[- ]factor|authenticator|my codes|forgot|password|locked out|can'?t (log|sign) ?in/.test(text)) {
+        if (!thisTurn.has("search_help")) return call("search_help", { query: latest });
+        const articles = (seen.get("search_help") ?? []) as { id: string; body: string }[];
+        if (articles.length === 0) {
+          return decide({ step: "handover", cause: "account.access", summary: "Customer cannot get into their account and no help article covers a reset: " + latest });
+        }
+        return decide({ step: "answer", cause: "account.reset_help", reply: articles[0].body, source_article_id: articles[0].id });
+      }
+
       if (hash || aboutDeposit) {
         if (!seen.has("get_deposits")) return call("get_deposits");
         const deposits = (seen.get("get_deposits") ?? []) as any[];

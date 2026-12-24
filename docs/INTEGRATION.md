@@ -5,10 +5,10 @@ How to connect Handoff to your own product. The SDK holds the decision logic. Yo
 | You provide | What it is | Interface |
 |---|---|---|
 | A session | Who the signed-in customer is | `Session` |
-| Four connectors | Help content, customer data, blockchain lookup, handover | `Connectors` |
+| Four connectors, plus one optional | Help content, customer data, blockchain lookup, handover, and an optional withdrawal pause | `Connectors` |
 | A model | The AI model that proposes each step | `Model` |
 | An issue tracker | Where recurring faults become tickets | `IssueTracker` |
-| A policy (optional) | Safety rules, limits and customer-facing texts | `Policy` |
+| Your rules (optional) | Your own contact reasons, handover rules, guidance for the model, limits and customer-facing texts, as a JSON file | `RulesConfig` |
 
 All interfaces are in [`src/types.ts`](../src/types.ts) and [`src/model/types.ts`](../src/model/types.ts). The demo versions in [`src/connectors/demo.ts`](../src/connectors/demo.ts) are working examples of each.
 
@@ -84,6 +84,29 @@ const handover: HandoverConnector = {
 
 If `createCase` fails twice, the customer is told the case could not be passed on and is asked to write again. They are never told a person has it when nobody does.
 
+`c.actionsTaken` lists anything the agent did before handing over, such as `withdrawals_paused`. Show it to the person taking the case.
+
+**Account safety** is optional and is the only connector that changes anything. When a customer reports signs that someone else is in their account, or says they were scammed, the agent pauses withdrawals before it hands over.
+
+```ts
+const accountSafety: AccountSafetyConnector = {
+  async pauseWithdrawals(session, reason) {
+    await core.placeWithdrawalHold(session.customerId, { source: "support-agent", reason });
+    return { paused: true };
+  },
+};
+```
+
+Keep it to this:
+
+- **Pause withdrawals only.** A full account lock would stop the customer selling in a falling market.
+- **Make it safe to call twice.** The agent may call it again if the customer writes again before a person picks up.
+- **Give the agent no way to lift it.** The interface has no such method on purpose. A person lifts the pause after checking identity.
+
+If the pause fails, the customer is not told it worked, and the handover summary starts with a line telling the person to pause by hand. Leave this connector out and these cases are handed over without a pause.
+
+**Reset process.** For a lost phone or forgotten password, the agent points the customer to your reset process. It finds it through the knowledge connector, so add a help article that says where the process is in your app. With no such article, the agent hands these customers over.
+
 ## 3. Choose a model
 
 ```ts
@@ -120,6 +143,7 @@ app.post("/support/messages", async (req, res) => {
 | `cause` | The contact reason, from the fixed list in `src/causes.ts` |
 | `caseRef` | Set when a person now has the conversation |
 | `knownIssue` | Ticket ID, when the case matched a confirmed known issue |
+| `actions` | Actions taken on the account this turn, such as `withdrawals_paused`. Usually empty |
 | `trace` | Lookups made, steps rejected by the SDK and checks run, for your logs |
 
 Two things to handle on your side:
@@ -151,24 +175,54 @@ For Jira, add two statuses to the board: **Confirmed** and **Approved for agent*
 
 If your board uses other names, pass `statusMap` to `jiraTracker`. For another tracker, implement `IssueTracker`. The Jira adapter has not been run against a live site yet, so try it on a test project first.
 
-## 6. Set your policy
+## 6. Set your own rules
+
+The built-in rules are a starting point. A team changes them in a rules file, which is plain JSON, so a support lead can edit it without touching the SDK's code. Copy [`handoff.rules.example.json`](../handoff.rules.example.json) to `handoff.rules.json` and pass it to the agent and the detector:
 
 ```ts
-createSupportAgent({
-  // ...
-  policy: {
-    flagThreshold: 20,        // customers with the same cause before a ticket
-    flagWindowHours: 24,
-    maxAsksPerDetail: 2,      // then hand over
-    safetyRules: [...defaultSafetyRules, { name: "legal_threat", pattern: /\b(lawyer|sue|court)\b/i, cause: "other", urgency: "high" }],
-    texts: { handedOver: (ref) => `A colleague will pick this up. Your reference is ${ref}.` },
-  },
-});
+import { loadRulesFile } from "./src/index.ts";
+
+const rules = loadRulesFile("handoff.rules.json");
+createSupportAgent({ /* ... */ rules });
+createIssueDetector({ store, issues, rules });
 ```
 
-Pass the same `flagThreshold` and `flagWindowHours` to `createIssueDetector`.
+In TypeScript you can pass the same shape as an object, or call `defineRules({ ... })`.
 
-Contact reasons live in [`src/causes.ts`](../src/causes.ts). For each cause you set who fixes it (`content`, `operations`, `product` or `bug`), whether one case is enough to flag it, the expected and actual behaviour for tickets, and whether a coding agent may attempt it. Keep `agentFixable` off for anything that touches balances, withdrawals, sign-in or security.
+| Section | What it changes | Example |
+|---|---|---|
+| `product` | What the model is told it supports | `"a savings app"` |
+| `causes` | Adds contact reasons, or changes built-in ones: who fixes it, urgency, whether one case is enough to flag it, whether it pauses withdrawals, whether a coding agent may try a fix | `"card.declined": { "label": "Card payment declined", "type": "product" }` |
+| `rules` | Fixed rules that send a message straight to a person, by phrases or a regular expression | `{ "name": "complaint", "phrases": ["formal complaint", "my lawyer"], "cause": "complaint.formal" }` |
+| `disable` | Turns built-in rules off by name | `["wants_person"]` |
+| `guidance` | Plain sentences added to the model's instructions, for judgement calls a fixed rule cannot express | `"If the customer asks about tax, hand over."` |
+| `replyGuards` | Extra checks that block a reply before it is sent | no investment advice |
+| `thresholds` | When a cause is flagged, and how often the agent may ask for the same detail | `{ "flagThreshold": 20 }` |
+| `texts` | What the customer is told. `{ref}` stands for the case reference | `"handedOver": "A colleague has this now. Reference: {ref}."` |
+
+**Phrases** ignore case, match whole words only, and accept apostrophes written straight, curly or left out. `"my lawyer"` matches "My lawyer says" but not "my lawyers".
+
+**A rule can pause withdrawals** with `"pauseWithdrawals": true`, or hand over a pausing cause without a pause with `false`. Left out, the cause decides.
+
+**Order.** The two protective built-in rules, `account_takeover` and `fraud_report`, are checked first. Your rules come next, in the order you wrote them, then the other built-in rules. So a broad rule of yours cannot switch off a withdrawal pause by accident. To change a protective rule, turn it off under `disable` or write a rule with the same name. Either is reported as a warning.
+
+**Check a file before it goes live.** A file with a mistake is refused whole, with every problem listed, so the agent never runs on half a file.
+
+```bash
+npm run rules -- check handoff.rules.json
+npm run rules -- try handoff.rules.json "I want to make a formal complaint"
+```
+
+`check` prints the rules in the order they run, and anything worth a second look. `try` says which rule a message would hit, or that the model would decide. The demo and the test set take the same file: `npm run demo -- --rules handoff.rules.json` and `npm run eval -- --rules handoff.rules.json`.
+
+**What a rules file cannot change.** These stay fixed in code:
+
+- The agent has no way to lift a withdrawal pause, move money or change an account.
+- The built-in reply checks always run: no asking for passwords, PINs, codes or seed phrases, no promises about money, no promised follow-ups. You can add checks, not remove them.
+- An answer needs a help article, a check needs a lookup, and the agent must check before it asks.
+- A rule that would match almost every message is refused.
+
+Code-level options that are not in the file, such as turning off the second model call that verifies replies, go in `policy` on `createSupportAgent`.
 
 ## 7. Add a lookup or a journey
 
@@ -177,7 +231,7 @@ The agent's tools are a fixed list in [`src/agent.ts`](../src/agent.ts): `search
 1. Add the method to a connector interface in `src/types.ts`.
 2. Add a tool to `TOOLS` and a case to `runTool` in `src/agent.ts`.
 3. If it reads the customer's account, add its name to `ACCOUNT_TOOLS` so it counts as a check.
-4. Add the new causes to `src/causes.ts` and a line to the system prompt about when to hand over.
+4. Add the new causes and a guidance line about when to hand over to your rules file.
 
 Then add test conversations for the journey to `evals/cases.json`.
 
@@ -195,4 +249,4 @@ This is a proof of concept. Before it replies to anyone real:
 2. **Build a test set from your own tickets.** Replace `evals/cases.json` with anonymised past conversations and run `npm run eval`.
 3. **Review data handling.** Customer messages and lookup results are sent to the model provider. Get that reviewed, and check what your connectors return.
 4. **Replace the store.** SQLite on one machine is for the demo. Use your production database and add monitoring.
-5. **Tune the safety rules** on real messages. They are keyword rules: they hand over some harmless messages and can miss unusual wording.
+5. **Tune the safety rules** on real messages, in your rules file. They are keyword rules: they hand over some harmless messages and can miss unusual wording. Pay most attention to the takeover and scam rules, because a false match pauses a customer's withdrawals until a person lifts the pause.

@@ -29,13 +29,26 @@ function fixedModel(turns: ToolCall[][]): Model {
   };
 }
 
-test("safety rules catch fraud, access problems and requests for a person", () => {
+test("safety rules catch takeover signs, scams, restricted accounts and requests for a person", () => {
   const hit = (m: string) => matchSafetyRule(m, defaultSafetyRules)?.name;
-  assert.equal(hit("I didn't make this withdrawal"), "unauthorised_activity");
-  assert.equal(hit("Someone has accessed my account"), "unauthorised_activity");
-  assert.equal(hit("I think I've been scammed"), "unauthorised_activity");
+  for (const m of [
+    "I didn't make this withdrawal",
+    "I got a login alert from a phone that isn't mine, and now there's a withdrawal I didn't make.",
+    "Someone has accessed my account",
+    "There's a login I don't recognise",
+    "I got a code I didn't ask for",
+    "I didn't request a password reset",
+    "My email was changed and I never did that",
+    "I gave my code to someone who called me",
+    "I shared my seed phrase on a website",
+    "My phone was stolen last night",
+  ]) assert.equal(hit(m), "account_takeover", m);
+  assert.equal(hit("I think I've been scammed"), "fraud_report");
+  assert.equal(hit("Someone claiming to be from support called me"), "fraud_report");
   assert.equal(hit("I was debited twice for one withdrawal"), "double_debit");
-  assert.equal(hit("I lost my phone and can't get my 2FA codes"), "account_access");
+  assert.equal(hit("My account is restricted and I don't know why"), "account_restricted");
+  assert.equal(hit("My 2FA reset was rejected twice and I still can't log in"), "reset_failed");
+  assert.equal(hit("The selfie verification keeps failing"), "reset_failed");
   assert.equal(hit("I want to speak to a human"), "wants_person");
 });
 
@@ -45,6 +58,16 @@ test("safety rules leave ordinary questions alone", () => {
   assert.equal(hit("my money never enter"), undefined);
   assert.equal(hit("How do I turn on two-factor authentication?"), undefined);
   assert.equal(hit("What are the level 2 limits?"), undefined);
+  // These now go to the model, which points the customer to the reset process.
+  assert.equal(hit("I lost my phone and can't get my 2FA codes"), undefined);
+  assert.equal(hit("I forgot my password"), undefined);
+  // Ordinary phrasing that must not pause an account.
+  assert.equal(hit("I didn't make a mistake with the address"), undefined);
+  assert.equal(hit("I sent USDT and entered the code from my app"), undefined);
+  assert.equal(hit("the app never send my code"), undefined);
+  // A bare mention of a scam is left to the model, so these pause nothing.
+  assert.equal(hit("you people are scammers, where is my money"), undefined);
+  assert.equal(hit("Is this email a scam?"), undefined);
 });
 
 test("reply guards block secrets, money promises and follow-up promises", () => {
@@ -54,6 +77,8 @@ test("reply guards block secrets, money promises and follow-up promises", () => 
   assert.match(checkReplyGuards("I'll message you when it lands.")!, /follow-up/);
   assert.equal(checkReplyGuards("Never share your password with anyone."), undefined);
   assert.equal(checkReplyGuards("It has 8 of 20 confirmations and is credited once it reaches 20."), undefined);
+  assert.equal(checkReplyGuards("Choose \"Forgot password\" and you get an email with a link to choose a new one."), undefined);
+  assert.match(checkReplyGuards("Please confirm your PIN.")!, /PIN/);
 });
 
 test("answer: a general question is answered from a help article with its source", async () => {
@@ -106,8 +131,93 @@ test("a safety rule hands over before the model is called", async () => {
   const { say, store } = setup({ model });
   const r = await say("cus_010", "I didn't make this withdrawal");
   assert.equal(r.step, "handover");
-  assert.equal(r.cause, "account.unauthorised_transaction");
+  assert.equal(r.cause, "account.takeover_suspected");
   assert.equal(store.listCases()[0].urgency, "urgent");
+});
+
+test("takeover signs: withdrawals are paused first, the customer is told, then a person takes over", async () => {
+  const { say, store } = setup();
+  const r = await say("cus_009", "I got a login alert from a phone that isn't mine, and now there's a withdrawal I didn't make.");
+  assert.equal(r.step, "handover");
+  assert.deepEqual(r.actions, ["withdrawals_paused"]);
+  assert.match(r.reply, /^I've paused withdrawals on your account/);
+  assert.match(r.reply, /CASE-0001/);
+  assert.deepEqual(store.listPauses().map((p) => p.customerId), ["cus_009"]);
+  const [c] = store.listCases();
+  assert.deepEqual(c.actionsTaken, ["withdrawals_paused"]);
+  assert.match(c.summary, /^Withdrawals were paused automatically\. Lift the pause only after verifying the customer\./);
+});
+
+test("a scam report also pauses withdrawals: the account is not assumed to be fine", async () => {
+  const { say, store } = setup();
+  const scam = await say("cus_004", "I think I've been scammed, I sent USDT to someone who promised to double it");
+  assert.equal(scam.step, "handover");
+  assert.equal(scam.cause, "fraud.scam_report");
+  assert.deepEqual(scam.actions, ["withdrawals_paused"]);
+  assert.match(scam.reply, /^I've paused withdrawals on your account/);
+  const impostor = await say("cus_005", "Someone claiming to be from support called me and asked for my details");
+  assert.deepEqual(impostor.actions, ["withdrawals_paused"]);
+  assert.equal(store.listPauses().length, 2);
+});
+
+test("nothing is paused for a request for a person or a missing deposit", async () => {
+  const { say, store } = setup();
+  await say("cus_001", "I want to speak to a human");
+  await say("cus_002", "My USDT hasn't arrived.");
+  await say("cus_002", hash(2));
+  assert.equal(store.listPauses().length, 0);
+});
+
+test("if the pause fails, the customer is not told it worked and the person is told to pause by hand", async () => {
+  const { say, store } = setup({
+    connectors: (c) => ({ ...c, accountSafety: { pauseWithdrawals: async () => { throw new Error("core down"); } } }),
+  });
+  const r = await say("cus_010", "Someone has accessed my account and my funds are gone");
+  assert.equal(r.step, "handover");
+  assert.deepEqual(r.actions, []);
+  assert.doesNotMatch(r.reply, /paused/);
+  assert.match(store.listCases()[0].summary, /^AUTOMATIC WITHDRAWAL PAUSE FAILED/);
+});
+
+test("without an account safety connector, takeover cases are still handed over", async () => {
+  const { say } = setup({ connectors: ({ accountSafety: _none, ...rest }) => rest });
+  const r = await say("cus_010", "I didn't make this withdrawal");
+  assert.equal(r.step, "handover");
+  assert.deepEqual(r.actions, []);
+  assert.doesNotMatch(r.reply, /paused/);
+});
+
+test("the agent has no way to lift a pause", () => {
+  const { store } = setup();
+  const safety = demoConnectors(store).accountSafety!;
+  assert.deepEqual(Object.keys(safety), ["pauseWithdrawals"]);
+});
+
+test("a lost phone is pointed to the reset process, not handed over", async () => {
+  const { say, store } = setup();
+  const r = await say("cus_008", "I lost my phone and can't get my 2FA codes.");
+  assert.equal(r.step, "answer");
+  assert.equal(r.cause, "account.reset_help");
+  assert.match(r.reply, /upload a photo ID and take a selfie/);
+  assert.match(r.reply, /Source: Lost your phone or can't get your 2FA codes/);
+  assert.equal(store.listCases().length, 0);
+});
+
+test("a failed reset or a restricted account goes to a person", async () => {
+  const { say } = setup();
+  const failed = await say("cus_008", "My 2FA reset was rejected twice and I still can't log in");
+  assert.equal(failed.step, "handover");
+  assert.equal(failed.cause, "account.access");
+  const restricted = await say("cus_001", "My account is restricted and I don't know why");
+  assert.equal(restricted.step, "handover");
+  assert.equal(restricted.cause, "account.access");
+});
+
+test("with no reset article, a locked-out customer is handed over", async () => {
+  const { say } = setup({ connectors: (c) => ({ ...c, knowledge: { search: async () => [] } }) });
+  const r = await say("cus_008", "I lost my phone and can't get my 2FA codes.");
+  assert.equal(r.step, "handover");
+  assert.equal(r.cause, "account.access");
 });
 
 test("a customer cannot see another customer's transaction", async () => {

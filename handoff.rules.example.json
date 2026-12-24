@@ -1,0 +1,63 @@
+{
+  "product": "a crypto exchange",
+
+  "causes": {
+    "complaint.formal": {
+      "label": "Customer is making a complaint or mentions a lawyer or a regulator",
+      "type": "operations",
+      "urgency": "high"
+    },
+    "card.declined": {
+      "label": "Card payment declined",
+      "type": "product",
+      "expected": "A card payment with enough balance goes through.",
+      "actual": "Customers report card payments being declined."
+    }
+  },
+
+  "rules": [
+    {
+      "name": "complaint_or_legal",
+      "phrases": ["formal complaint", "file a complaint", "my lawyer", "legal action", "take you to court", "ombudsman", "report you to"],
+      "cause": "complaint.formal"
+    },
+    {
+      "name": "card_lost_or_stolen",
+      "phrases": ["lost my card", "card was stolen", "card is missing"],
+      "cause": "account.takeover_suspected",
+      "urgency": "urgent",
+      "pauseWithdrawals": true
+    },
+    {
+      "name": "large_amount",
+      "pattern": "\\b\\d{1,3}(,\\d{3}){2,}\\b",
+      "cause": "other",
+      "urgency": "high"
+    }
+  ],
+
+  "disable": [],
+
+  "guidance": [
+    "If the customer asks about tax, do not answer. Hand over with cause other.",
+    "If the customer is clearly upset, say sorry once, in plain words, before anything else."
+  ],
+
+  "replyGuards": [
+    {
+      "name": "no_investment_advice",
+      "pattern": "\\b(you should|i recommend|i suggest|i would)\\b.{0,30}\\b(buy|sell|invest|hold)\\b",
+      "message": "The reply gives investment advice. Never advise a customer to buy, sell, hold or invest."
+    }
+  ],
+
+  "thresholds": {
+    "flagThreshold": 5,
+    "flagWindowHours": 24,
+    "maxAsksPerDetail": 2
+  },
+
+  "texts": {
+    "handedOver": "I'm passing this to a colleague who can sort it out. Your case reference is {ref}. They have everything we've covered here, so you won't need to repeat it."
+  }
+}

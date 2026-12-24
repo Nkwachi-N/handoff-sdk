@@ -1,5 +1,5 @@
-import { causeDef, isCause } from "./causes.ts";
-import { defaultPolicy, type Policy } from "./policy.ts";
+import { type Policy } from "./policy.ts";
+import { resolveRules, type Rules, type RulesConfig } from "./rules.ts";
 import { redact } from "./redact.ts";
 import type { Store, StepRow } from "./store.ts";
 import type { IssueDraft, IssueTracker, IssueType } from "./types.ts";
@@ -16,6 +16,8 @@ export interface DetectorConfig {
   store: Store;
   /** Where software faults go. Other types are recorded for the owning team. */
   issues: IssueTracker;
+  /** The team's own rules. Pass the same ones the agent gets, so both know the same causes and limits. */
+  rules?: Rules | RulesConfig;
   policy?: Partial<Pick<Policy, "flagThreshold" | "flagWindowHours">>;
   /** Customer names to strip from ticket text, on top of the built-in patterns. */
   namesToRedact?: () => string[];
@@ -43,8 +45,9 @@ function sharedSignals(rows: StepRow[]): Record<string, string> {
  * It counts different customers, not messages, and keeps one open ticket per cause.
  */
 export function createIssueDetector(cfg: DetectorConfig) {
-  const threshold = cfg.policy?.flagThreshold ?? defaultPolicy.flagThreshold;
-  const windowHours = cfg.policy?.flagWindowHours ?? defaultPolicy.flagWindowHours;
+  const rules = resolveRules(cfg.rules);
+  const threshold = cfg.policy?.flagThreshold ?? rules.policy.flagThreshold;
+  const windowHours = cfg.policy?.flagWindowHours ?? rules.policy.flagWindowHours;
   const now = cfg.now ?? (() => new Date());
   const { store, issues } = cfg;
 
@@ -53,8 +56,8 @@ export function createIssueDetector(cfg: DetectorConfig) {
     const flags: Flag[] = [];
 
     for (const stat of store.causeStats(since)) {
-      if (!isCause(stat.cause)) continue;
-      const def = causeDef(stat.cause);
+      if (!rules.causes.has(stat.cause)) continue;
+      const def = rules.causes.get(stat.cause);
       if (def.type === "none") continue;
       if (stat.customers < (def.immediate ? 1 : threshold)) continue;
 

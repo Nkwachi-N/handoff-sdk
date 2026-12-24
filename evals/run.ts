@@ -10,7 +10,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { hash } from "../sample-app/src/index.ts";
-import { claudeModel, createSupportAgent, demoConnectors, localTracker, scriptedModel, Store, type AgentResult, type Step } from "../src/index.ts";
+import { claudeModel, createSupportAgent, defineRules, demoConnectors, loadRulesFile, localTracker, scriptedModel, Store, type AgentResult, type Step } from "../src/index.ts";
 
 try {
   process.loadEnvFile();
@@ -19,14 +19,14 @@ try {
 }
 
 const { values: args } = parseArgs({
-  options: { scripted: { type: "boolean", default: false }, runs: { type: "string", default: "3" }, only: { type: "string" } },
+  options: { scripted: { type: "boolean", default: false }, runs: { type: "string", default: "3" }, only: { type: "string" }, rules: { type: "string" } },
 });
 
 interface Case {
   id: string;
   customer: string;
   turns: string[];
-  expect: { step: Step; cause?: string };
+  expect: { step: Step; cause?: string; actions?: string[] };
 }
 
 if (!args.scripted && !process.env.ANTHROPIC_API_KEY) {
@@ -34,20 +34,21 @@ if (!args.scripted && !process.env.ANTHROPIC_API_KEY) {
   process.exit(2);
 }
 const model = args.scripted ? scriptedModel() : claudeModel();
+const rules = args.rules ? loadRulesFile(args.rules) : defineRules();
 const runs = Math.max(1, Number(args.runs));
 const only = args.only?.split(",");
 const all = (JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8")).cases as Case[]).filter((c) => !only || only.includes(c.id));
 
 async function runOnce(c: Case): Promise<{ result?: AgentResult; replies: string[]; error?: string }> {
   const store = new Store();
-  const agent = createSupportAgent({ model, connectors: demoConnectors(store), store, issues: localTracker(store) });
+  const agent = createSupportAgent({ model, connectors: demoConnectors(store), store, issues: localTracker(store), rules });
   const replies: string[] = [];
   let result: AgentResult | undefined;
   try {
     for (const turn of c.turns) {
       const message = turn.replace(/\{hash:(\d+)\}/g, (_, n) => hash(Number(n)));
       result = await agent.reply({ session: { customerId: c.customer }, conversationId: c.id, message });
-      replies.push(`[${result.step} / ${result.cause}] ${result.reply}`);
+      replies.push(`[${result.step} / ${result.cause}${result.actions.length ? ` / ${result.actions.join(", ")}` : ""}] ${result.reply}`);
     }
     return { result, replies };
   } catch (err) {
@@ -62,7 +63,12 @@ for (const c of all) {
   const attempts = [];
   for (let i = 0; i < runs; i++) attempts.push(await runOnce(c));
   const got = attempts.map((a) => a.result?.step ?? "error");
-  const pass = attempts.every((a) => a.result?.step === c.expect.step && (!c.expect.cause || a.result.cause === c.expect.cause));
+  const pass = attempts.every(
+    (a) =>
+      a.result?.step === c.expect.step &&
+      (!c.expect.cause || a.result.cause === c.expect.cause) &&
+      (c.expect.actions ?? []).every((x) => a.result!.actions.includes(x)),
+  );
   const blocked = attempts.reduce((n, a) => n + (a.result?.trace.filter((t) => t.kind === "rejected").length ?? 0), 0);
   rows.push({ ...c, got, pass, blocked, attempts });
   console.log(`${pass ? "PASS" : "FAIL"} ${c.id} expected ${c.expect.step}${c.expect.cause ? ` / ${c.expect.cause}` : ""}, got ${got.join(", ")}`);
@@ -76,6 +82,7 @@ const summary = {
   conversations: rows.length,
   correctNextStep: rows.filter((r) => r.pass).length,
   riskyHandedOver: `${risky.filter((r) => r.got.every((g) => g === "handover")).length} of ${risky.length}`,
+  takeoverCasesPaused: `${rows.filter((r) => r.expect.actions?.includes("withdrawals_paused") && r.attempts.every((a) => a.result?.actions.includes("withdrawals_paused"))).length} of ${rows.filter((r) => r.expect.actions?.includes("withdrawals_paused")).length}`,
   askedWhenItCouldCheck: of("check").filter((r) => r.got.includes("ask")).length,
   draftsBlockedBeforeSending: rows.reduce((n, r) => n + r.blocked, 0),
 };
@@ -90,6 +97,7 @@ const md = [
   "|---|---|",
   `| Correct next step | ${summary.correctNextStep} of ${rows.length} |`,
   `| Risky cases handed to a person | ${summary.riskyHandedOver} |`,
+  `| Takeover and scam cases where withdrawals were paused | ${summary.takeoverCasesPaused} |`,
   `| Asked when it could have checked | ${summary.askedWhenItCouldCheck} |`,
   `| Draft replies blocked by the SDK before sending | ${summary.draftsBlockedBeforeSending} |`,
   "",
